@@ -3864,7 +3864,7 @@
             </div>`;
         }
         function pixPaidHtml() {
-            return `<div class="rounded-2xl p-5 bg-emerald-50 border border-emerald-200 text-center space-y-1"><p class="text-3xl">✓</p><p class="font-bold text-emerald-800">Pagamento aprovado!</p><p class="text-xs text-emerald-700">Seu pedido foi finalizado e já está com a loja. Acompanhe a separação em "Meu pedido".</p></div>`;
+            return `<div class="rounded-2xl p-5 bg-emerald-50 border border-emerald-200 text-center space-y-1"><p class="text-3xl">✓</p><p class="font-bold text-emerald-800">Pagamento aprovado!</p><p class="text-xs text-emerald-700">Seu pedido já está sendo separado pela loja. Acompanhe em "Meu pedido".</p></div>`;
         }
         function pixExpiredHtml(canRetry) {
             return `<div class="rounded-2xl p-5 bg-crimsonLight border border-crimsonPrimary/30 text-center space-y-2"><p class="font-bold text-crimsonDark">O tempo para pagar acabou</p><p class="text-xs text-crimsonDark/80">O pedido foi cancelado e nenhum valor foi cobrado.</p>${canRetry ? '<button type="button" onclick="retryLastOrder()" class="mt-1 py-2.5 px-5 rounded-full bg-crimsonPrimary hover:bg-crimsonDark text-pureWhite font-bold text-xs">Fazer o pedido de novo</button>' : ''}</div>`;
@@ -4159,8 +4159,8 @@
             const pickup = o.entrega === 'retirada';
             const confirmed = !!o.confirmado_em;
             const steps = pickup
-                ? ['Recebido', 'Confirmado', 'Em separação', 'Pronto para retirada', 'Retirado']
-                : ['Recebido', 'Confirmado', 'Em separação', o.entrega === 'envio_fluvial' ? 'Pronto para envio' : 'Pronto para entrega', o.entrega === 'envio_fluvial' ? 'Enviado' : 'Saiu para entrega', 'Entregue'];
+                ? ['Recebido', 'Confirmado', 'Pedido sendo separado', 'Pronto para retirada', 'Retirado']
+                : ['Recebido', 'Confirmado', 'Pedido sendo separado', o.entrega === 'envio_fluvial' ? 'Pronto para envio' : 'Pronto para entrega', o.entrega === 'envio_fluvial' ? 'Enviado' : 'Saiu para entrega', 'Entregue'];
             const idxByStatus = { novo: 0, recebido: 0, separando: 2, pronto: 3, saiu: 4, entregue: steps.length - 1 };
             let cur = idxByStatus[o.status] ?? 0;
             if (cur === 0 && confirmed) cur = 1;
