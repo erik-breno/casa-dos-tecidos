@@ -64,6 +64,34 @@ create trigger pedidos_touch before update on public.pedidos
     for each row execute function public.pedidos_touch();
 
 -- ---------------------------------------------------------------------
+-- Disponibilidade (versão 4): o PDV publica aqui o preço e se cada cor está esgotada.
+-- Todos podem ler (o site mostra "Esgotado"); só o dono logado no PDV grava.
+-- ---------------------------------------------------------------------
+create table if not exists public.disponibilidade (
+    fabric_id  text not null check (char_length(fabric_id) between 1 and 80),
+    cor        text not null check (char_length(cor) between 1 and 80),
+    esgotado   boolean not null default false,
+    preco      numeric(10,2) check (preco >= 0 and preco < 100000),
+    updated_at timestamptz not null default now(),
+    primary key (fabric_id, cor)
+);
+alter table public.disponibilidade enable row level security;
+drop policy if exists "disponibilidade: leitura publica" on public.disponibilidade;
+create policy "disponibilidade: leitura publica" on public.disponibilidade for select using (true);
+drop policy if exists "disponibilidade: dono grava" on public.disponibilidade;
+create policy "disponibilidade: dono grava" on public.disponibilidade for all
+    using (public.is_site_admin()) with check (public.is_site_admin());
+grant select on public.disponibilidade to anon, authenticated;
+grant insert, update, delete on public.disponibilidade to authenticated;
+
+create or replace function public.cor_chave(t text)
+returns text language sql immutable as $$
+    select lower(btrim(translate(coalesce(t, ''),
+        'áàâãäéèêëíìîïóòôõöúùûüçÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ',
+        'aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOOUUUUC')));
+$$;
+
+-- ---------------------------------------------------------------------
 -- Função que o site chama para registrar um pedido
 -- ---------------------------------------------------------------------
 create or replace function public.criar_pedido(p jsonb)
@@ -83,6 +111,7 @@ declare
     v_pag     text := coalesce(nullif(p->>'pagamento', ''), 'na_loja');
     v_forma   text := nullif(p->>'forma', '');
     v_troco   numeric;
+    v_disp    record;
 begin
     if char_length(v_nome) < 2 or char_length(v_nome) > 80 then
         raise exception 'Informe seu nome.' using errcode = 'P0001';
@@ -105,6 +134,22 @@ begin
         v_num := (v_item->>'metros')::numeric;
         if v_num is null or v_num <= 0 or v_num > 500 then
             raise exception 'Metragem inválida.' using errcode = 'P0001';
+        end if;
+        -- estoque e preço publicados pelo PDV
+        if coalesce(v_item->>'id', '') <> '' and coalesce(v_item->>'cor', '') <> '' then
+            select d.esgotado, d.preco into v_disp
+              from public.disponibilidade d
+             where d.fabric_id = v_item->>'id' and public.cor_chave(d.cor) = public.cor_chave(v_item->>'cor');
+            if found then
+                if v_disp.esgotado then
+                    raise exception 'A cor % de % acabou de esgotar. Tire da lista para enviar o pedido.',
+                        v_item->>'cor', v_item->>'nome' using errcode = 'P0001';
+                end if;
+                if v_disp.preco is not null and coalesce((v_item->>'preco')::numeric, 0) + 0.009 < v_disp.preco then
+                    raise exception 'O preço de % mudou. Atualize a página para ver o valor novo.',
+                        v_item->>'nome' using errcode = 'P0001';
+                end if;
+            end if;
         end if;
     end loop;
 
@@ -218,3 +263,30 @@ create policy "Lojista altera pedidos"
 revoke all on public.pedidos from anon, authenticated;
 grant select on public.pedidos to authenticated;
 grant update (status, venda_pdv, obs_loja, confirmado_em, valor_confirmado, msg_cliente, pago_em) on public.pedidos to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Backup do PDV na nuvem: pasta privada "backups-pdv" no Storage.
+-- Só o dono logado (o mesmo usuário do painel/PDV) envia, lista, baixa e apaga.
+-- ---------------------------------------------------------------------
+do $$
+begin
+    insert into storage.buckets (id, name, public, file_size_limit)
+    values ('backups-pdv', 'backups-pdv', false, 52428800)
+    on conflict (id) do update set public = false;
+
+    drop policy if exists "backups-pdv: dono le" on storage.objects;
+    create policy "backups-pdv: dono le" on storage.objects for select to authenticated
+        using (bucket_id = 'backups-pdv' and public.is_site_admin());
+    drop policy if exists "backups-pdv: dono envia" on storage.objects;
+    create policy "backups-pdv: dono envia" on storage.objects for insert to authenticated
+        with check (bucket_id = 'backups-pdv' and public.is_site_admin());
+    drop policy if exists "backups-pdv: dono substitui" on storage.objects;
+    create policy "backups-pdv: dono substitui" on storage.objects for update to authenticated
+        using (bucket_id = 'backups-pdv' and public.is_site_admin())
+        with check (bucket_id = 'backups-pdv' and public.is_site_admin());
+    drop policy if exists "backups-pdv: dono apaga" on storage.objects;
+    create policy "backups-pdv: dono apaga" on storage.objects for delete to authenticated
+        using (bucket_id = 'backups-pdv' and public.is_site_admin());
+exception when undefined_table or invalid_schema_name then
+    raise notice 'Storage indisponível neste banco: o backup na nuvem fica desligado.';
+end $$;

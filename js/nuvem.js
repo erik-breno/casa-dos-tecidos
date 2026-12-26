@@ -27,18 +27,21 @@
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
         try {
-            const res = await fetch(`${url}/rest/v1/${TABLE}?select=key,data`, {
-                // Chaves novas (sb_publishable_...) não são JWT: vão só no cabeçalho "apikey"
-                headers: anonKey.startsWith('sb_') ? { apikey: anonKey } : { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
-                signal: controller.signal,
-                cache: 'no-store'
-            });
+            // Chaves novas (sb_publishable_...) não são JWT: vão só no cabeçalho "apikey"
+            const headers = anonKey.startsWith('sb_') ? { apikey: anonKey } : { apikey: anonKey, Authorization: `Bearer ${anonKey}` };
+            const [res, disp] = await Promise.all([
+                fetch(`${url}/rest/v1/${TABLE}?select=key,data`, { headers, signal: controller.signal, cache: 'no-store' }),
+                // preço e cores esgotadas publicados pelo PDV da loja (se a tabela ainda não existir, segue sem)
+                fetch(`${url}/rest/v1/disponibilidade?select=fabric_id,cor,esgotado,preco`, { headers, signal: controller.signal, cache: 'no-store' })
+                    .then(r => (r.ok ? r.json() : null)).catch(() => null)
+            ]);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const rows = await res.json();
             const out = {};
             (Array.isArray(rows) ? rows : []).forEach(r => {
                 if (r && r.key && r.data !== undefined && r.data !== null) out[r.key] = r.data;
             });
+            if (Array.isArray(disp)) out.disponibilidade = disp;
             return out;
         } finally {
             clearTimeout(timer);
