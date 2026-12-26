@@ -2361,6 +2361,29 @@
             badge.textContent = labels[state] || labels.local;
         }
 
+        // Preço e cores esgotadas vêm do PDV da loja (tabela "disponibilidade")
+        const corChave = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        function applyAvailability(rows) {
+            const byFabric = {};
+            rows.forEach(r => { if (r && r.fabric_id) (byFabric[r.fabric_id] = byFabric[r.fabric_id] || []).push(r); });
+            fabricsCatalog.forEach(f => {
+                const rs = byFabric[f.id];
+                if (!rs || !rs.length) return;
+                const precos = rs.map(r => Number(r.preco)).filter(v => v > 0);
+                if (precos.length) f.price = Math.max(...precos);
+                const m = {}; rs.forEach(r => { m[corChave(r.cor)] = r; });
+                (f.colors || []).forEach(c => { const r = m[corChave(c.name)]; c.esgotado = !!(r && r.esgotado); });
+            });
+            cart.forEach(it => {
+                if (it.isSampleKit) return;
+                const f = fabricsCatalog.find(x => x.id === it.fabricId);
+                if (f) { it.price = f.price; const c = (f.colors || []).find(c => c.name === it.colorName); it.esgotado = !!(c && c.esgotado); }
+            });
+        }
+        const swatchBg = c => c.esgotado
+            ? `background: linear-gradient(to top right, transparent 45%, #C92519 46%, #C92519 54%, transparent 55%), ${c.hex}; opacity: .5;`
+            : `background-color: ${c.hex};`;
+
         function applyCloudData(data) {
             if (!data) return false;
             let changed = false;
@@ -2380,6 +2403,10 @@
             }
             if (Array.isArray(data.inspirations)) {
                 inspirationsList = data.inspirations;
+                changed = true;
+            }
+            if (Array.isArray(data.disponibilidade)) {
+                applyAvailability(data.disponibilidade);
                 changed = true;
             }
             if (!changed) return false;
@@ -2973,9 +3000,9 @@
                     <button
                         type="button"
                         onclick="selectCardColor('${fabric.id}', ${idx})"
-                        title="${c.name}"
-                        aria-label="Selecionar cor ${c.name}"
-                        style="background-color: ${c.hex};"
+                        title="${c.name}${c.esgotado ? ' (esgotada)' : ''}"
+                        aria-label="Selecionar cor ${c.name}${c.esgotado ? ', esgotada' : ''}"
+                        style="${swatchBg(c)}"
                         class="w-6 h-6 rounded-full border transition-all ${
                             idx === activeColorIdx
                                 ? 'ring-2 ring-offset-2 ring-crimsonPrimary scale-110 border-inkBlack/40'
@@ -2988,8 +3015,8 @@
                     <article class="group bg-pureWhite rounded-3xl overflow-hidden border border-neutralBorder shadow-soft hover:shadow-xl hover:border-crimsonPrimary/40 transition-all flex flex-col justify-between">
                         <div>
                             <div onclick="openFabricModal('${fabric.id}')" style="${getFabricSwatchStyle(fabric, activeColor)}" class="cursor-pointer h-44 ${fabric.imageUrl ? '' : fabric.swatchClass} relative p-4 flex flex-col justify-between transition-colors duration-300">
-                                <span class="self-start px-3 py-1 rounded-full bg-pureWhite/95 text-crimsonPrimary text-[11px] font-bold shadow-xs">
-                                    ${fabric.category}
+                                <span class="self-start px-3 py-1 rounded-full ${fabric.colors.every(c => c.esgotado) ? 'bg-crimsonPrimary text-pureWhite' : 'bg-pureWhite/95 text-crimsonPrimary'} text-[11px] font-bold shadow-xs">
+                                    ${fabric.colors.every(c => c.esgotado) ? 'Esgotado' : fabric.category}
                                 </span>
                                 <span class="self-end px-3 py-1 rounded-full bg-pureWhite/95 text-inkBlack text-[11px] font-semibold shadow-xs">
                                     Cor: ${activeColor.name}${fabric.gsm ? ' &bull; ' + fabric.gsm : ''}
@@ -3007,7 +3034,7 @@
                                 <div class="pt-1">
                                     <div class="flex items-center justify-between text-[11px] mb-1.5">
                                         <span class="text-mutedSlate font-medium">Cartela (${fabric.colors.length} cores):</span>
-                                        <span class="font-bold text-inkBlack">${activeColor.name}</span>
+                                        <span class="font-bold ${activeColor.esgotado ? 'text-crimsonPrimary' : 'text-inkBlack'}">${activeColor.name}${activeColor.esgotado ? ' · esgotada' : ''}</span>
                                     </div>
                                     <div class="flex items-center gap-2 flex-wrap">
                                         ${colorButtons}
@@ -3040,9 +3067,9 @@
                                     <span id="meters-label-${fabric.id}" class="px-2.5 text-xs font-bold text-inkBlack min-w-[54px] text-center">${formatMeters(meters)}</span>
                                     <button type="button" onclick="adjustCardMeters('${fabric.id}', 0.5)" class="w-7 h-7 rounded-full hover:bg-crimsonLight text-crimsonPrimary font-bold text-sm" aria-label="Aumentar metragem">+</button>
                                 </div>
-                                <button onclick="addCardToCart('${fabric.id}')" class="flex-1 py-2.5 px-4 rounded-full bg-crimsonPrimary hover:bg-crimsonDark text-pureWhite text-xs font-bold shadow-xs transition-all active:scale-95">
-                                    + Adicionar
-                                </button>
+                                ${activeColor.esgotado
+                                    ? `<button disabled class="flex-1 py-2.5 px-4 rounded-full bg-neutralBorder text-mutedSlate text-xs font-bold cursor-not-allowed">Esgotado nesta cor</button>`
+                                    : `<button onclick="addCardToCart('${fabric.id}')" class="flex-1 py-2.5 px-4 rounded-full bg-crimsonPrimary hover:bg-crimsonDark text-pureWhite text-xs font-bold shadow-xs transition-all active:scale-95">+ Adicionar</button>`}
                             </div>
                         </div>
                     </article>
@@ -3370,7 +3397,7 @@
             if (header) header.style = getFabricSwatchStyle(fabric, color);
 
             document.getElementById('modal-selected-color-badge').textContent = `Cor: ${color.name}`;
-            document.getElementById('modal-color-name-label').textContent = color.name;
+            document.getElementById('modal-color-name-label').textContent = color.name + (color.esgotado ? ' · esgotada no momento' : '');
 
             const swatchesContainer = document.getElementById('modal-color-swatches');
             swatchesContainer.innerHTML = fabric.colors.map((c, idx) => `
@@ -3383,8 +3410,8 @@
                             : 'bg-pureWhite text-charcoal border-neutralBorder hover:border-crimsonPrimary'
                     }"
                 >
-                    <span style="background-color: ${c.hex};" class="w-3.5 h-3.5 rounded-full border border-black/20"></span>
-                    <span>${c.name}</span>
+                    <span style="${swatchBg(c)}" class="w-3.5 h-3.5 rounded-full border border-black/20"></span>
+                    <span>${c.name}${c.esgotado ? ' (esgotada)' : ''}</span>
                 </button>
             `).join('');
 
@@ -3536,6 +3563,10 @@
             if (!fabric) return;
 
             const chosenColor = getFabricColor(fabric, colorIndex);
+            if (chosenColor.esgotado) {
+                showToast(`${fabric.name} na cor ${chosenColor.name} está esgotado no momento.`);
+                return;
+            }
             const itemKey = `${fabric.id}::${chosenColor.name}`;
 
             const existing = cart.find(item => item.id === itemKey);
